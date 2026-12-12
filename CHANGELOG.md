@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.4.1
+
+- Graph card: buttons «1 год», «3 год», «6 год», «Сеанс» under the graph. An hour range zooms in around the moment picked on the chart (or the end of the session on screen; the running one live), ‹ › then step by that many hours; «Сеанс» goes back to the whole session. In an hour range the first tile is «Заряджала» (charging time inside the window).
+- Graph card: clear words instead of «ні» / «так»: the strip key reads «Зв’язок: Є / Немає», the tile «Обриви зв’язку: Немає» or the count and total time.
+- Graph card: the session summary under the chart is four tiles (Тривалість, Енергія, Без зв’язку, Перезапуски), two per row on a phone, instead of one line of text that broke mid-phrase.
+- Log card: on a narrow card the filter buttons get smaller text instead of cut words («Кома…»), and long lines wrap instead of ending with «…».
+
 ## v0.4.0
 
 - New `ev-charger-graph-card` in the same file: charger power and voltage with the Deye L3 power and voltage, per charging session (‹ › step through the sessions of the last 10 days), a red strip where the charger did not answer and orange marks for its restarts, values under the cursor, tap a name to hide a line, ⛶ large view; session summary with duration, ≈ kWh, drops and restarts.

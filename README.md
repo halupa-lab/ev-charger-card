@@ -66,8 +66,9 @@ sections:
 
 - Lines: charger power and voltage (solid), Deye L3 load power and voltage (dashed), kW on the left axis, V on the right. Drawn lightly smoothed (about a minute, more on a long session); the values under the cursor and the totals use the raw data.
 - ‹ › step through the charging sessions of the last 10 days (the recorder's `purge_keep_days`), not hours or days. A session is a run of the charger switch "on" with 10 minutes shown before and after; a stop shorter than 10 minutes (a restart, a current change) does not split it. The running session follows live. Tap the date to return to the newest one. No session in the history: the last 3 hours.
+- «1 год», «3 год», «6 год» under the graph zoom in: around the moment picked on the chart, else the end of the session on screen (the running one live); ‹ › then step by that many hours, a tap on the date returns to live. «Сеанс» goes back to the whole session.
 - Red strip along the top: the charger did not answer (its status sensor was unavailable). Orange dashed mark: the charger restarted (`sensor.electros_last_restart`, fork v1.9.0+).
-- Under the chart: duration, ≈ kWh (from the charger power), how often and how long the charger did not answer, restarts.
+- Under the chart, four tiles: «Тривалість» (in an hour range «Заряджала», the charging time inside it), «Енергія» (≈ kWh from the charger power), «Обриви зв’язку» (how often and how long the charger did not answer, or «Немає»), «Перезапуски». Above the chart «Зв’язок» says «Є» or «Немає» at the cursor.
 - Move the mouse or a finger over the chart for the values at that moment; tap a name to hide or show that line or strip. ⛶ opens the graph large over the dashboard (✕, Esc or a tap outside closes it).
 
 ```yaml

@@ -14,7 +14,7 @@
  * halupa-lab/electros-ev-local-ha (v1.8.0+: fixed entity IDs switch.electros_charging, sensor.electros_status, ...).
  * The defaults below are those IDs, so the card YAML can be just: type: custom:ev-charger-card
  */
-const CARD_VERSION = '0.4.0';
+const CARD_VERSION = '0.4.1';
 // Same element as the POC card, which this file replaces: the POC file /local/ev-charger-card.js and its
 // dashboard resource must be removed, or whichever file loads first wins.
 const ELEMENT = 'ev-charger-card';
@@ -939,6 +939,8 @@ const G_REFETCH_MS = 30 * 60 * 1000;
 const G_REDRAW_MS = 30 * 1000;
 // Chart geometry in CSS px; the viewBox width follows the real width (ResizeObserver), so text keeps its size.
 const GCH = { h: 220, l: 34, r: 40, t: 4, b: 22 };
+// Range buttons under the graph: a zoom of 1 / 3 / 6 hours (‹ › then step by that much), or the whole session.
+const G_RANGES = [1, 3, 6, 'session'];
 
 // Index of the last point at or before t (-1 if none). Points are sorted by time.
 const gIdxAt = (pts, t) => {
@@ -1080,6 +1082,8 @@ function gOpenBig(card) {
   big._sessAt = card._sessAt;
   big._lastSw = card._lastSw;
   big._idx = card._idx;
+  big._range = card._range;
+  big._end = card._end;
   big._cache = card._cache;
   big._off = new Set(card._off);
   const onKey = (e) => {
@@ -1093,6 +1097,8 @@ function gOpenBig(card) {
     card._bigCard = null;
     card._off = new Set(big._off);
     card._idx = big._idx;
+    card._range = big._range;
+    card._end = big._end;
     card._drawGraph();
     card._ensureData();
   };
@@ -1151,10 +1157,14 @@ const GRAPH_STYLES = `
   .graph-msg:empty { display: none; }
   .graph.loading svg.chart, .graph.loading .pinfo, .graph.loading .psum { opacity: 0.35; transition: opacity 0.2s; }
   .graph.nodata .pinfo, .graph.nodata .psum { visibility: hidden; }
-  /* Session summary under the chart: one reserved line, so the card does not jump. */
-  .psum { font-size: 0.85rem; line-height: 1.3; min-height: 2.6em; margin-top: 4px; color: var(--secondary-text-color); }
-  .psum b { color: var(--primary-text-color); font-weight: 600; }
-  .psum .bad { color: ${G_DROP_COLOR}; }
+  /* Session summary under the chart: four tiles (as the boiler card's day tiles), always all four, so the
+     card keeps its height and nothing breaks mid-phrase on a phone; two per row on a narrow card. */
+  .psum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  @container (max-width: 440px) { .psum { grid-template-columns: repeat(2, 1fr); } }
+  .psum .st { min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--secondary-background-color, rgba(127, 127, 127, 0.12)); }
+  .psum .k { font-size: 0.75rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .psum .v { font-size: 0.95rem; font-weight: 700; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .psum .bad .v { color: ${G_DROP_COLOR}; }
   .nav { display: flex; align-items: center; gap: 0; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--divider-color, #ddd); }
   .nav button { background: none; border: none; color: var(--primary-text-color); font: inherit; cursor: pointer; border-radius: 8px; padding: 4px 2px; display: flex; align-items: center; gap: 4px; flex: none; --mdc-icon-size: 20px; }
   .nav button:hover:not(:disabled) { background: var(--secondary-background-color, rgba(127, 127, 127, 0.15)); }
@@ -1162,6 +1172,13 @@ const GRAPH_STYLES = `
   .nav button:focus-visible, .pinfo [data-line]:focus-visible, .expand:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
   .nav .navdate { flex: 1 1 auto; min-width: 0; justify-content: center; font-weight: 600; font-size: 0.9rem; white-space: nowrap; overflow: hidden; --mdc-icon-size: 17px; }
   .nav .navdate span { overflow: hidden; text-overflow: ellipsis; }
+  /* Own full-width row; the buttons share it equally (as the boiler graph's range buttons). */
+  .ranges { display: flex; gap: 6px; margin-top: 8px; }
+  .ranges button { flex: 1 1 0; min-width: 0; white-space: nowrap; font: inherit; font-size: 0.8rem; padding: 4px 2px; border-radius: 8px; cursor: pointer; border: 1px solid var(--divider-color, #ddd); background: none; color: var(--primary-text-color); }
+  .ranges button.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .ranges button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+  .bigview .ranges { max-width: 600px; margin-left: auto; margin-right: auto; zoom: 1.2; }
+  @media (max-height: 600px), (max-width: 600px) { .bigview .ranges { zoom: 1; } }
 `;
 
 class EvChargerGraphCard extends HTMLElement {
@@ -1174,6 +1191,8 @@ class EvChargerGraphCard extends HTMLElement {
     this._sessLoading = false;
     this._sessError = false;
     this._idx = 0;          // 0 = the newest session
+    this._range = 'session'; // or 1 / 3 / 6 hours
+    this._end = null;        // hours: the end of the window on screen, null = live (up to now)
     this._cache = new Map(); // view key -> { hist, at, error, loading }
     this._off = new Set();   // lines and strips hidden by a tap on their name
     this._selT = null;
@@ -1234,6 +1253,7 @@ class EvChargerGraphCard extends HTMLElement {
           <button class="navdate" id="nav-date" title="Повернутися до останнього сеансу"><ha-icon icon="mdi:ev-plug-type1"></ha-icon><span id="nav-label"></span></button>
           <button id="nav-next" aria-label="Наступний сеанс"><ha-icon icon="mdi:chevron-right"></ha-icon></button>
         </div>
+        <div class="ranges" id="ranges">${G_RANGES.map((r) => `<button data-r="${r}">${r === 'session' ? 'Сеанс' : `${r} год`}</button>`).join('')}</div>
       </ha-card>`;
     this._el('title').textContent = this._config.title || ''; // user YAML: textContent, not innerHTML
     const box = this._el('chartbox');
@@ -1268,9 +1288,13 @@ class EvChargerGraphCard extends HTMLElement {
     this._el('pinfo').addEventListener('click', toggle);
     this._el('pinfo').addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(e)));
     this._el('expand').addEventListener('click', () => (this._big ? this._bigClose() : gOpenBig(this)));
-    this._el('nav-prev').addEventListener('click', () => this._go(this._idx + 1));
-    this._el('nav-next').addEventListener('click', () => this._go(this._idx - 1));
-    this._el('nav-date').addEventListener('click', () => this._go(0));
+    this._el('nav-prev').addEventListener('click', () => (this._range === 'session' ? this._go(this._idx + 1) : this._step(-1)));
+    this._el('nav-next').addEventListener('click', () => (this._range === 'session' ? this._go(this._idx - 1) : this._step(1)));
+    this._el('nav-date').addEventListener('click', () => (this._range === 'session' ? this._go(0) : this._step(0)));
+    this._el('ranges').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-r]');
+      if (b) this._setRange(b.dataset.r === 'session' ? 'session' : Number(b.dataset.r));
+    });
     this._built = true;
   }
 
@@ -1292,6 +1316,45 @@ class EvChargerGraphCard extends HTMLElement {
     const i = Math.max(0, Math.min(idx, Math.max(0, n - 1)));
     if (i === this._idx) return;
     this._idx = i;
+    this._selT = null;
+    this._drawGraph();
+    this._ensureData();
+  }
+
+  // Zoom in / out. To hours: around the moment picked on the chart, else the end of the session on screen
+  // (the running one: live). Back to «Сеанс»: the session around the middle of the hours on screen.
+  _setRange(r) {
+    if (r === this._range) return;
+    const v = this._view();
+    const now = Date.now();
+    if (r === 'session') {
+      if (v && this._sessions) {
+        const mid = (v.t0 + v.t1) / 2;
+        let i = this._sessions.findIndex((x) => mid >= x.start - G_PAD_MS && mid <= x.end + G_PAD_MS);
+        if (i < 0) i = this._sessions.findIndex((x) => x.start <= mid);
+        if (i >= 0) this._idx = i;
+      }
+      this._end = null;
+    } else {
+      const H = r * 3600000;
+      let end = null;
+      if (this._selT != null) end = this._selT + H / 2;
+      else if (v && !v.live) end = this._range === 'session' && v.session ? v.session.end + G_PAD_MS / 2 : v.t1;
+      this._end = end == null || end >= now - 60000 ? null : Math.round(end / 60000) * 60000;
+    }
+    this._range = r;
+    this._selT = null;
+    this._drawGraph();
+    this._ensureData();
+  }
+
+  // Hours: one window back / forward; 0 = back to live.
+  _step(dir) {
+    const H = this._range * 3600000;
+    const now = Date.now();
+    if (dir === 0) this._end = null;
+    else if (dir < 0) this._end = Math.max((this._end ?? now) - H, now - SESSION_LOOKBACK_DAYS * 86400000 + H);
+    else if (this._end != null) this._end = this._end + H >= now - 60000 ? null : this._end + H;
     this._selT = null;
     this._drawGraph();
     this._ensureData();
@@ -1362,8 +1425,13 @@ class EvChargerGraphCard extends HTMLElement {
 
   // The time window on screen: a session with G_PAD_MS on both sides; the running one ends now.
   _view() {
-    if (!this._sessions) return null;
     const now = Date.now();
+    if (this._range !== 'session') {
+      const H = this._range * 3600000;
+      const t1 = this._end ?? now;
+      return { key: `h${this._range}:${this._end ?? 'live'}`, t0: t1 - H, t1, live: this._end == null, session: null, hours: this._range };
+    }
+    if (!this._sessions) return null;
     const s = this._sessions[this._idx];
     if (!s) return { key: 'live', t0: now - G_NO_SESSION_H * 3600000, t1: now, live: true, session: null };
     const t1 = s.ongoing ? now : Math.min(now, s.end + G_PAD_MS);
@@ -1454,6 +1522,11 @@ class EvChargerGraphCard extends HTMLElement {
   // ---------- drawing ----------
 
   _navLabel(v) {
+    if (v.hours) {
+      if (v.live) return `Останні ${v.hours} год`;
+      const a = new Date(v.t0);
+      return `${fmtDM(a)} ${fmtHM(a)}–${fmtHM(new Date(v.t1))}`;
+    }
     if (!this._sessions) return this._sessError ? 'Історія недоступна' : 'Шукаю сеанси…';
     if (!v.session) return `Сеансів за ${SESSION_LOOKBACK_DAYS} днів немає · останні ${G_NO_SESSION_H} год`;
     const s = v.session;
@@ -1468,8 +1541,13 @@ class EvChargerGraphCard extends HTMLElement {
     this._drawnAt = Date.now();
     const v = this._view();
     const n = this._sessions ? this._sessions.length : 0;
-    this._el('nav-prev').disabled = !this._sessions || this._idx >= n - 1;
-    this._el('nav-next').disabled = this._idx === 0;
+    const hours = this._range !== 'session';
+    this._el('nav-prev').disabled = hours ? false : !this._sessions || this._idx >= n - 1;
+    this._el('nav-next').disabled = hours ? this._end == null : this._idx === 0;
+    for (const b of this._el('ranges').children) {
+      const on = b.dataset.r === String(this._range);
+      if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+    }
     this._setText('nav-label', v ? this._navLabel(v) : this._navLabel({}));
     const e = v && this._cache.get(v.key);
     const hist = e && e.hist;
@@ -1616,33 +1694,31 @@ class EvChargerGraphCard extends HTMLElement {
   _summary(v, hist) {
     const s = v.session;
     const a = s ? s.start : v.t0;
-    const b = s ? (s.ongoing ? Date.now() : s.end) : v.t1;
-    const parts = [];
-    if (s) parts.push(`<b>${fmtDur(b - a)}</b>`);
+    const b = s ? (s.ongoing ? Date.now() : s.end) : Math.min(v.t1, Date.now());
+    let kwh = null;
     const pts = hist.charger_power || [];
-    if (s && pts.length) {
-      let kwh = 0;
+    let chargingMs = 0;
+    if ((s || v.hours) && pts.length) {
+      kwh = 0;
       for (let i = Math.max(0, gIdxAt(pts, a)); i < pts.length && pts[i][0] < b; i++) {
         const w = pts[i][1];
         if (w == null) continue;
         const x0 = Math.max(a, pts[i][0]);
         const x1 = Math.min(b, i + 1 < pts.length ? pts[i + 1][0] : b);
         if (x1 > x0) kwh += (w * (x1 - x0)) / 3600000 / 1000;
+        if (x1 > x0 && w > DEFAULTS.charging_power) chargingMs += x1 - x0;
       }
-      parts.push(`<b>≈ ${kwh.toFixed(1)} kWh</b>`);
     }
-    if (this._config.status) {
-      const drops = this._drops(hist, a, b);
-      const ms = drops.reduce((x, [p, q]) => x + q - p, 0);
-      parts.push(drops.length
-        ? `<span class="bad">без зв'язку ${drops.length} ${plural(drops.length, 'раз', 'рази', 'разів')} (${ms < 60000 ? `${Math.round(ms / 1000)} с` : fmtDur(ms)})</span>`
-        : 'зв’язок без обривів');
-    }
-    if (this._config.last_restart) {
-      const r = (hist.restarts || []).filter((t) => t >= a && t <= b).length;
-      if (r) parts.push(`<span class="bad">${r} ${plural(r, 'перезапуск', 'перезапуски', 'перезапусків')}</span>`);
-    }
-    const html = parts.join(' · ');
+    const drops = this._config.status ? this._drops(hist, a, b) : null;
+    const ms = drops ? drops.reduce((x, [p, q]) => x + q - p, 0) : 0;
+    const restarts = this._config.last_restart ? (hist.restarts || []).filter((t) => t >= a && t <= b).length : null;
+    const tile = (k, val, bad = false) => `<div class="st${bad ? ' bad' : ''}"><div class="k">${k}</div><div class="v">${val}</div></div>`;
+    const html =
+      // Hours: how long it charged inside the window (the window itself is in the date line).
+      (v.hours ? tile('Заряджала', kwh == null ? '—' : fmtDur(chargingMs)) : tile('Тривалість', s ? fmtDur(b - a) : '—')) +
+      tile('Енергія', kwh == null ? '—' : `≈ ${kwh.toFixed(1)} kWh`) +
+      tile('Обриви зв’язку', drops == null ? '—' : drops.length ? `${drops.length} × · ${ms < 60000 ? `${Math.round(ms / 1000)} с` : fmtDur(ms)}` : 'Немає', !!(drops && drops.length)) +
+      tile('Перезапуски', restarts == null ? '—' : String(restarts), !!restarts);
     if (html !== this._sumHtml) {
       this._sumHtml = html;
       this._el('psum').innerHTML = html; // numbers and our own words only
@@ -1707,7 +1783,8 @@ class EvChargerGraphCard extends HTMLElement {
     }
     if (this._config.status) {
       const ok = gValueAt(hist.status, t);
-      html += item('drop', `<i class="strip" style="background:${G_DROP_COLOR}"></i>Немає зв’язку`, ok == null ? '—' : ok ? 'ні' : 'так');
+      // The strip's key: is the charger answering at this moment.
+      html += item('drop', `<i class="strip" style="background:${G_DROP_COLOR}"></i>Зв’язок`, ok == null ? '—' : ok ? 'Є' : `<span style="color:${G_DROP_COLOR}">Немає</span>`);
     }
     if (this._config.last_restart) {
       const n = (hist.restarts || []).filter((x) => x >= g.t0 && x <= g.t1).length;
@@ -1761,12 +1838,14 @@ const LOG_EVENT_BAD = new Set(['3', '5', '6', '16', '32', '64']);
 
 const LOG_STYLES = `
   :host { display: block; height: 100%; }
-  ha-card { display: block; height: 100%; box-sizing: border-box; padding: 16px; color: var(--primary-text-color); }
+  ha-card { display: block; height: 100%; box-sizing: border-box; padding: 16px; container-type: inline-size; color: var(--primary-text-color); }
   .lwrap { display: flex; flex-direction: column; height: 100%; }
   .title { font-size: 1.15rem; font-weight: 600; margin-bottom: 10px; }
   .title:empty { display: none; }
   .filters { display: flex; gap: 4px; margin-bottom: 8px; }
-  .filters button { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: inherit; font-size: 0.78rem; padding: 4px 2px; border-radius: 8px; cursor: pointer; border: 1px solid var(--divider-color, #ddd); background: none; color: var(--primary-text-color); }
+  .filters button { flex: 1 1 auto; min-width: 0; white-space: nowrap; font: inherit; font-size: 0.78rem; padding: 4px 2px; border-radius: 8px; cursor: pointer; border: 1px solid var(--divider-color, #ddd); background: none; color: var(--primary-text-color); }
+  /* A phone-narrow card: smaller words, so all five fit whole («Команди», not «Кома…»). */
+  @container (max-width: 340px) { .filters { gap: 3px; } .filters button { font-size: 0.7rem; padding: 4px 1px; } }
   .filters button.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   .filters button:focus-visible, .row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
   /* The list fills the card and scrolls: next to other cards in one row it takes their height. */
@@ -1777,12 +1856,12 @@ const LOG_STYLES = `
   .row:hover { background: var(--secondary-background-color, rgba(127, 127, 127, 0.12)); }
   .row.now { background: var(--secondary-background-color, rgba(127, 127, 127, 0.12)); font-weight: 600; }
   .row i { width: 8px; height: 8px; border-radius: 2px; }
-  .row .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Whole words on a phone: a long line wraps instead of ending with «…». */
+  .row .txt { min-width: 0; overflow-wrap: break-word; }
   .row .txt small { color: var(--secondary-text-color); font-size: 0.8rem; font-weight: 400; }
   .row .d { font-size: 0.8rem; white-space: nowrap; color: var(--secondary-text-color); display: flex; --mdc-icon-size: 18px; }
   .row .num { font-variant-numeric: tabular-nums; }
   .row.ev i { border-radius: 50%; }
-  .row.bad .txt, .row .txt.wrap { white-space: normal; overflow-wrap: anywhere; }
   .row.bad i { background: ${COLORS.warn}; border-radius: 50%; }
   .row.bad .d, .row.bad .txt small.e { color: ${COLORS.warn}; }
   .row .ok { color: ${COLORS.solar}; }
@@ -2078,7 +2157,8 @@ class EvChargerLogCard extends HTMLElement {
     if (e.kind === 'mode') {
       const text = e.text == null ? 'Немає зв’язку із зарядкою' : e.text;
       const drops = e.drops ? ` <small class="e">· ${e.drops} ${plural(e.drops, 'обрив', 'обриви', 'обривів')}</small>` : '';
-      const dur = e.current ? `триває ${fmtDur(e.dur)}` : e.dur < LOG_MIN_MS ? '<1 хв' : fmtDur(e.dur);
+      // The current mode is the highlighted row: its duration needs no «триває», which left no room for the text on a phone.
+      const dur = e.dur < LOG_MIN_MS ? '<1 хв' : fmtDur(e.dur);
       return `<div class="row${e.current ? ' now' : ''}${e.bad ? ' bad' : ''}" ${open(c.status)}>` +
         `<span class="num">${e.clipped ? '≤ ' : ''}${time}</span><i style="background:${e.color}"></i>` +
         `<span class="txt${e.drops ? ' wrap' : ''}">${gEsc(text)}${drops}</span><span class="d num">${dur}</span></div>`;
