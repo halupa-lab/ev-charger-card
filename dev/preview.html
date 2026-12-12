@@ -40,7 +40,13 @@
 </style>
 <script>
   // Stubs must exist before the card builds its DOM.
-  customElements.define('ha-card', class extends HTMLElement {});
+  // ha-card styles itself like the real one (page CSS does not reach the cards' shadow roots, e.g. the large graph view).
+  customElements.define('ha-card', class extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host{display:block;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px}</style><slot></slot>';
+    }
+  });
   // Real ha-icon draws an MDI path; this stub does the same with paths from @mdi/js (loaded below).
   customElements.define('ha-icon', class extends HTMLElement {
     static get observedAttributes() { return ['icon']; }
@@ -121,6 +127,12 @@
       'sensor.ev_charger_grid_power': W(s.grid ?? 0),
       'sensor.ev_charger_battery_power': W(s.battery ?? 0),
       'sensor.ev_charger_solar_power': W(s.solar ?? 0),
+      'sensor.electros_power': st(off ? 'unavailable' : s.code === 2 ? (s.power ?? 4380) : 0, { unit_of_measurement: 'W' }),
+      'sensor.deye_inverter_load_l3_power': st(Math.round((s.code === 2 ? (s.power ?? 4380) : 0) * 1.03 + 120), { unit_of_measurement: 'W' }),
+      'sensor.deye_inverter_load_l3_voltage': st('227.4', { unit_of_measurement: 'V' }),
+      'sensor.electros_last_restart': st(new Date(RESTARTS[0]).toISOString(), { count: 2 }),
+      'sensor.electros_last_event': st('Заряджання', { code: '2' }),
+      'sensor.electros_last_command': st('стоп', { delivered: true }),
       'sensor.deye_inverter_battery': st(s.deye === false ? 'unavailable' : s.soc ?? 80, { unit_of_measurement: '%' }),
       'input_boolean.ev_night_mode': st(s.night),
       'input_boolean.ev_battery_hold': st(s.hold),
@@ -152,17 +164,11 @@
       return { [msg.statistic_ids[0]]: rows };
     }
     if (msg.type === 'history/history_during_period') {
-      // The charger switch: the night charge really ran 23:00:04 -> 06:07:42 (inside the 06:05-06:10 bucket).
-      const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-      const now = Date.now();
-      const at = (ms) => ms / 1000;
-      return { [msg.entity_ids[0]]: [
-        { s: 'off', lu: at(midnight - 3600000 - 600000) },
-        { s: 'on', lu: at(midnight - 3600000 + 4000) },
-        { s: 'off', lu: at(midnight.getTime() + 6 * 3600000 + 7 * 60000 + 42000) },
-        { s: 'on', lu: at(now - 3 * 3600000 + 95000) },
-        { s: 'off', lu: at(now - 2 * 3600000 - 130000) },
-      ] };
+      const start = Date.parse(msg.start_time);
+      const end = Date.parse(msg.end_time);
+      const out = {};
+      for (const id of msg.entity_ids) out[id] = fakeHistory(id, start, end, !msg.no_attributes);
+      return out;
     }
     if (msg.type === 'recorder/statistic_during_period') {
       const v = {
@@ -176,16 +182,124 @@
     throw new Error(`preview: unknown WS ${msg.type}`);
   }
 
-  // One card; the buttons only change its container width, like resizing a dashboard column.
-  const box = document.createElement('div');
-  const label = document.createElement('small');
-  const card = document.createElement('ev-charger-card');
-  card.setConfig(CONFIG);
-  box.append(label, card);
-  document.getElementById('cards').append(box);
+
+  // ---------- fake recorder history (switch, statuses, power, voltages, events, restarts, commands) ----------
+  // A few nights by the timer, last night with two restarts, ~90 short drops and one 3-minute drop, a short
+  // day session 3 h ago and, in the charging scenarios, a session running now.
+  const DAY = 86400000;
+  const M = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
+  const sessionsNow = () => {
+    const list = [];
+    for (let k = 4; k >= 1; k--) list.push([M - k * DAY - 3600000 + 4000, M - k * DAY + 7 * 3600000 - 6000]);
+    list.push([M - 3600000 + 4000, M + 6 * 3600000 + 7 * 60000 + 42000]);
+    const now = Date.now();
+    list.push([now - 3 * 3600000 + 95000, now - 2 * 3600000 - 130000]);
+    if (SCENARIOS[current] && SCENARIOS[current].code === 2) list.push([now - 40 * 60000, now + DAY]);
+    return list.filter(([a]) => a < now);
+  };
+  const RESTARTS = [M + 59 * 60000 + 12000, M + 7 * 3600000 + 5 * 60000];
+  const dropsNow = () => {
+    const d = [[M + 3 * 3600000 + 12 * 60000, M + 3 * 3600000 + 15 * 60000], ...RESTARTS.map((t) => [t - 40000, t])];
+    // Short drops every ~4-9 min during last night's session (5-10 s each).
+    let t = M - 3600000 + 5 * 60000;
+    let i = 0;
+    while (t < M + 6 * 3600000) {
+      d.push([t, t + 5000 + (i % 3) * 2500]);
+      t += (4 + ((i * 7) % 6)) * 60000;
+      i++;
+    }
+    return d.sort((a, b) => a[0] - b[0]);
+  };
+  const inAny = (list, t) => list.some(([a, b]) => t >= a && t < b);
+  const ev = (t, code, text) => [t, text, { code, time: new Date(t + 15000).toTimeString().slice(0, 8), recent: [] }];
+  const discrete = (id, sess, drops) => {
+    const now = Date.now();
+    if (id === 'sensor.electros_last_event') {
+      const rows = [];
+      for (const [a, b] of sess) {
+        rows.push(ev(a - 2000, '20', 'Таймер. Дозвіл заряджання'), ev(a, '2', 'Заряджання'));
+        if (b < now) rows.push(ev(b, '21', 'Таймер. Заборона заряджання'));
+      }
+      for (const r of RESTARTS) rows.push(ev(r - 30000, '25', 'Режим роутера'), ev(r - 25000, '23', 'Підключення до роутера'), ev(r - 20000, '24', 'Підключення до сервера'));
+      rows.push(ev(M + 4 * 3600000 + 20 * 60000, '5', 'Напруга нижче порогового значення'));
+      return rows.filter(([t]) => t < now);
+    }
+    if (id === 'sensor.electros_last_restart') return RESTARTS.filter((t) => t < now).map((t) => [t + 20000, new Date(t).toISOString(), { count: 1 }]);
+    if (id === 'sensor.electros_last_command') {
+      const c = (t, text, ok = true) => [t, text, { sent_at: new Date(t).toISOString(), delivered: ok }];
+      return [
+        c(M - DAY + 12 * 3600000, 'таймер 23:00–07:00'), c(M - 90 * 60000, 'таймер 23:00–07:00'),
+        c(M + 65 * 60000, 'почати 20 A (новий струм)'), c(M + 65 * 60000 + 3000, 'таймер 23:00–07:00'),
+        c(now - 3 * 3600000 + 90000, 'почати 16 A'), c(now - 2 * 3600000 - 135000, 'стоп', false), c(now - 2 * 3600000 - 130000, 'стоп'),
+      ].filter(([t]) => t < now);
+    }
+    // switch / status: changes at session edges and drops.
+    const edges = new Set();
+    for (const [a, b] of [...sess, ...drops]) { edges.add(a); edges.add(b); }
+    const rows = [];
+    for (const t of [...edges].filter((x) => x < now).sort((a, b) => a - b)) {
+      const off = inAny(drops, t);
+      const on = inAny(sess, t);
+      const s = off ? 'unavailable' : id.startsWith('switch.') ? (on ? 'on' : 'off') : on ? 'Заряджає' : 'Зарядку заблоковано';
+      if (!rows.length || rows[rows.length - 1][1] !== s) rows.push([t, s, {}]);
+    }
+    return rows;
+  };
+  const wave = (t, p, a) => a * Math.sin((t / p) * 2 * Math.PI);
+  const noise = (t, a) => a * Math.sin(t / 7919) * Math.cos(t / 3511);
+  const continuous = (id, t, sess, drops) => {
+    const charging = inAny(sess, t);
+    const lost = inAny(drops, t);
+    const v = 226 + wave(t, 40 * 60000, 4) + noise(t, 1.5);
+    const p = charging ? 4380 + wave(t, 25 * 60000, 60) + noise(t, 40) : 0;
+    if (id === 'sensor.electros_power') return lost ? 'unavailable' : Math.round(p);
+    if (id === 'sensor.electros_voltage') return lost ? 'unavailable' : Math.round(v);
+    if (id === 'sensor.deye_inverter_load_l3_power') return Math.round(p * 1.03 + 120 + noise(t * 3, 60));
+    if (id === 'sensor.deye_inverter_load_l3_voltage') return (v + 1.2 + noise(t * 2, 0.6)).toFixed(1);
+    return null;
+  };
+  function fakeHistory(id, start, end, withAttrs) {
+    const sess = sessionsNow();
+    const drops = dropsNow();
+    let rows;
+    if (continuous(id, start, sess, drops) != null) {
+      rows = [];
+      const stops = [...drops.flat(), ...sess.flat()].filter((x) => x > start && x < end);
+      const times = [];
+      for (let t = start; t < Math.min(end, Date.now()); t += 20000) times.push(t);
+      times.push(...stops);
+      times.sort((a, b) => a - b);
+      for (const t of times) {
+        const s = String(continuous(id, t, sess, drops));
+        if (!rows.length || rows[rows.length - 1][1] !== s) rows.push([t, s, {}]);
+      }
+    } else {
+      const all = discrete(id, sess, drops);
+      const before = all.filter(([t]) => t <= start).pop();
+      rows = [...(before ? [[start, before[1], before[2]]] : []), ...all.filter(([t]) => t > start && t <= end)];
+    }
+    return rows.map(([t, s, a]) => (withAttrs ? { s, lu: t / 1000, a } : { s, lu: t / 1000 }));
+  }
+
+  // Three cards (main, graph, log); the buttons only change their container width, like a dashboard column.
+  const cards = [];
+  const boxes = [];
+  for (const [tag, conf] of [['ev-charger-card', CONFIG], ['ev-charger-graph-card', { type: 'custom:ev-charger-graph-card' }], ['ev-charger-log-card', { type: 'custom:ev-charger-log-card' }]]) {
+    const box = document.createElement('div');
+    const label = document.createElement('small');
+    const el = document.createElement(tag);
+    el.setConfig(conf);
+    box.append(label, el);
+    document.getElementById('cards').append(box);
+    cards.push(el);
+    boxes.push([box, label]);
+  }
+  const card = { set hass(h) { for (const c of cards) c.hass = h; } };
   const setWidth = (w) => {
-    box.style.width = `${w}px`;
-    label.textContent = `${w}px`;
+    for (const [box, label] of boxes) {
+      box.style.width = `${w}px`;
+      label.textContent = `${w}px`;
+    }
     document.querySelectorAll('#widths button').forEach((b) => b.classList.toggle('on', Number(b.textContent) === w));
   };
   for (const w of WIDTHS) {

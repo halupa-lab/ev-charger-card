@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.0
+
+- New `ev-charger-graph-card` in the same file: charger power and voltage with the Deye L3 power and voltage, per charging session (‹ › step through the sessions of the last 10 days), a red strip where the charger did not answer and orange marks for its restarts, values under the cursor, tap a name to hide a line, ⛶ large view; session summary with duration, ≈ kWh, drops and restarts.
+- New `ev-charger-log-card` in the same file: charger modes with durations (short drops counted per mode), the charger's own events, restarts and the commands HA sent, newest first; filters «Усе», «Режими», «Події», «Команди», «Помилки»; errors in red.
+
 ## v0.3.2
 
 - Session times are rounded to the nearest minute, not cut: the charger clock runs a few seconds fast, so its 07:00 timer stop (06:59:54 by HA time) showed as "06:59".

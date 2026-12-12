@@ -60,6 +60,39 @@ sections:
         charge_efficiency: 0.9
 ```
 
+## Graph card
+
+`custom:ev-charger-graph-card` (same file): power and voltage of the charger and of the inverter phase it hangs on, per charging session, built like the graph cards of [gas-boiler-card](https://github.com/halupa-lab/gas-boiler-card).
+
+- Lines: charger power and voltage (solid), Deye L3 load power and voltage (dashed), kW on the left axis, V on the right. Drawn lightly smoothed (about a minute, more on a long session); the values under the cursor and the totals use the raw data.
+- ‹ › step through the charging sessions of the last 10 days (the recorder's `purge_keep_days`), not hours or days. A session is a run of the charger switch "on" with 10 minutes shown before and after; a stop shorter than 10 minutes (a restart, a current change) does not split it. The running session follows live. Tap the date to return to the newest one. No session in the history: the last 3 hours.
+- Red strip along the top: the charger did not answer (its status sensor was unavailable). Orange dashed mark: the charger restarted (`sensor.electros_last_restart`, fork v1.9.0+).
+- Under the chart: duration, ≈ kWh (from the charger power), how often and how long the charger did not answer, restarts.
+- Move the mouse or a finger over the chart for the values at that moment; tap a name to hide or show that line or strip. ⛶ opens the graph large over the dashboard (✕, Esc or a tap outside closes it).
+
+```yaml
+type: custom:ev-charger-graph-card
+```
+
+Keys (all optional, the defaults are shown): `title` («Графік зарядки»), `switch` (`switch.electros_charging`), `status` (`sensor.electros_status`), `last_restart` (`sensor.electros_last_restart`), `charger_power` (`sensor.electros_power`), `charger_voltage` (`sensor.electros_voltage`), `phase_power` (`sensor.deye_inverter_load_l3_power`), `phase_voltage` (`sensor.deye_inverter_load_l3_voltage`). Set a line key to `''` to leave it out.
+
+## Log card
+
+`custom:ev-charger-log-card` (same file), like the log card of gas-boiler-card: newest first, with day headers; the list fills the card and scrolls.
+
+- Modes: the charger status («Заряджає», «Зарядку заблоковано», …) with start time and duration; «Немає зв’язку із зарядкою» when it did not answer for a minute or more. Shorter drops (missed polls) are counted on the mode they broke: «Заряджає · 25 обривів».
+- The charger's own events («Таймер. Дозвіл заряджання», errors), restarts, and the commands HA sent (✓ delivered, ✕ «не дійшла»).
+- Buttons: «Усе», «Режими», «Події», «Команди», «Помилки» (restarts, drops of a minute or more, error statuses and events, failed commands). «Усе» leaves out the events that repeat a status or the restart line; «Події» shows them all.
+- Modes, events and commands reach back `hours` (48), errors `days` (10). Tap a line for that sensor's dialog.
+
+```yaml
+type: custom:ev-charger-log-card
+```
+
+Keys (all optional): `title` («Журнал зарядки»), `status`, `last_event` (`sensor.electros_last_event`), `last_restart`, `last_command` (`sensor.electros_last_command`), `hours`, `days`, `max_items` (60), `filter` (`all`, `modes`, `events`, `commands` or `errors`).
+
+Both cards only read the recorder history (`history/history_during_period`, the call the history panel uses); they never send anything to the charger.
+
 ## License
 
 MIT
