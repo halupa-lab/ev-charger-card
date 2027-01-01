@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.2
+
+- New options for the kWh / UAH part: `energy_prefix` (which counters it shows, default `ev_charger`) and `money_title`. With `energy_prefix: ev_deye` a second card shows the same numbers counted by the inverter (packages v0.4.13+), to compare it with the charger. Without the options nothing changes.
+
 ## v0.4.1
 
 - Graph card: buttons «1 год», «3 год», «6 год», «Сеанс» under the graph. An hour range zooms in around the moment picked on the chart (or the end of the session on screen; the running one live), ‹ › then step by that many hours; «Сеанс» goes back to the whole session. In an hour range the first tile is «Заряджала» (charging time inside the window).

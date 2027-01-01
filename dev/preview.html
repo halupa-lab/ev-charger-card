@@ -124,6 +124,7 @@
         : st('вимкнено', { enabled: false, start: null, end: null }),
       'sensor.electros_clock_offset': st(off ? 'unavailable' : s.clock ?? 10, { unit_of_measurement: 's' }),
       'sensor.ev_charger_power': W(s.power ?? 0),
+      'sensor.ev_deye_power': W(Math.round((s.power ?? 0) * 1.035)),
       'sensor.ev_charger_grid_power': W(s.grid ?? 0),
       'sensor.ev_charger_battery_power': W(s.battery ?? 0),
       'sensor.ev_charger_solar_power': W(s.solar ?? 0),
@@ -174,6 +175,8 @@
       const v = {
         'sensor.ev_charger_energy': 26.8, 'sensor.ev_charger_solar_energy': 2.1, 'sensor.ev_charger_battery_energy': 0.4,
         'sensor.ev_charger_grid_night_energy': 21.9, 'sensor.ev_charger_grid_day_energy': 2.4, 'sensor.ev_charger_grid_cost': 72.35,
+        'sensor.ev_deye_energy': 27.7, 'sensor.ev_deye_solar_energy': 2.2, 'sensor.ev_deye_battery_energy': 0.4,
+        'sensor.ev_deye_grid_night_energy': 22.6, 'sensor.ev_deye_grid_day_energy': 2.5, 'sensor.ev_deye_grid_cost': 74.75,
       }[msg.statistic_id];
       // Different numbers per range, so switching visibly changes them.
       const k = 0.5 + ((new Date(msg.fixed_period.start_time).getTime() / 3600000) % 7) / 7;
@@ -281,10 +284,11 @@
     return rows.map(([t, s, a]) => (withAttrs ? { s, lu: t / 1000, a } : { s, lu: t / 1000 }));
   }
 
-  // Three cards (main, graph, log); the buttons only change their container width, like a dashboard column.
+  const CONFIG_DEYE = { type: 'custom:ev-charger-card', view: 'money', money_title: 'Скільки взяла машина (Deye)', energy_prefix: 'ev_deye', power: 'sensor.ev_deye_power' };
+  // Four cards (main, the kWh / UAH part counted by the inverter, graph, log); the buttons only change their container width, like a dashboard column.
   const cards = [];
   const boxes = [];
-  for (const [tag, conf] of [['ev-charger-card', CONFIG], ['ev-charger-graph-card', { type: 'custom:ev-charger-graph-card' }], ['ev-charger-log-card', { type: 'custom:ev-charger-log-card' }]]) {
+  for (const [tag, conf] of [['ev-charger-card', CONFIG], ['ev-charger-card', CONFIG_DEYE], ['ev-charger-graph-card', { type: 'custom:ev-charger-graph-card' }], ['ev-charger-log-card', { type: 'custom:ev-charger-log-card' }]]) {
     const box = document.createElement('div');
     const label = document.createElement('small');
     const el = document.createElement(tag);

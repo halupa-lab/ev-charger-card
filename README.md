@@ -31,6 +31,8 @@ charge_efficiency: 0.9   # share of the wall energy that reaches the car battery
 |---|---|---|
 | `view` | `all` | `all`, `charge` (state and controls) or `money` (kWh and UAH) |
 | `title` | `Зарядка авто` | Card title; `''` hides it |
+| `money_title` | `Скільки взяла машина` | Title of the kWh / UAH part |
+| `energy_prefix` | `ev_charger` | Which counters the kWh / UAH part shows: `sensor.<prefix>_energy`, `_solar_energy`, `_battery_energy`, `_grid_night_energy`, `_grid_day_energy`, `_grid_cost`. `ev_deye` = counted by the inverter (packages v0.4.13+) |
 | `consumption` | `20` | kWh per 100 km, for the km estimate |
 | `charge_efficiency` | `0.9` | Wall → car battery |
 | `max_current` | `22` | Current ceiling of the charger line, A |
@@ -58,6 +60,18 @@ sections:
         view: money
         consumption: 20
         charge_efficiency: 0.9
+```
+
+## The same by the inverter
+
+The packages also count the car energy by the inverter (Deye load on phase L3), independent of the charger. A second card shows it, to compare the two:
+
+```yaml
+type: custom:ev-charger-card
+view: money
+money_title: Скільки взяла машина (Deye)
+energy_prefix: ev_deye
+power: sensor.ev_deye_power
 ```
 
 ## Graph card

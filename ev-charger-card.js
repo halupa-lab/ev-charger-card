@@ -14,7 +14,7 @@
  * halupa-lab/electros-ev-local-ha (v1.8.0+: fixed entity IDs switch.electros_charging, sensor.electros_status, ...).
  * The defaults below are those IDs, so the card YAML can be just: type: custom:ev-charger-card
  */
-const CARD_VERSION = '0.4.1';
+const CARD_VERSION = '0.4.2';
 // Same element as the POC card, which this file replaces: the POC file /local/ev-charger-card.js and its
 // dashboard resource must be removed, or whichever file loads first wins.
 const ELEMENT = 'ev-charger-card';
@@ -31,6 +31,8 @@ const COLORS = {
 
 const DEFAULTS = {
   title: 'Зарядка авто',
+  money_title: 'Скільки взяла машина',
+  energy_prefix: 'ev_charger', // kWh / UAH counters: sensor.<prefix>_energy, ... ('ev_deye' = counted by the inverter)
   status: 'sensor.electros_status',
   switch: 'switch.electros_charging',
   current: 'number.electros_charging_current',
@@ -57,15 +59,15 @@ const DEFAULTS = {
   battery_warn: 150,    // W, car power from the home battery above this = warning
 };
 
-// Total energy counters (integrals) from ev_accounting.yaml; the card reads their change over a range from HA statistics.
+// Total energy counters (integrals) from ev_accounting.yaml, sensor.<energy_prefix>_<base>; the card reads their change over a range from HA statistics.
 const ENERGY = [
-  { key: 'solar', base: 'ev_charger_solar_energy', label: 'Сонце', color: COLORS.solar },
-  { key: 'battery', base: 'ev_charger_battery_energy', label: 'Батарея будинку', color: COLORS.battery },
-  { key: 'night', base: 'ev_charger_grid_night_energy', label: 'Мережа, ніч', color: COLORS.night },
-  { key: 'day', base: 'ev_charger_grid_day_energy', label: 'Мережа, день', color: COLORS.day },
+  { key: 'solar', base: 'solar_energy', label: 'Сонце', color: COLORS.solar },
+  { key: 'battery', base: 'battery_energy', label: 'Батарея будинку', color: COLORS.battery },
+  { key: 'night', base: 'grid_night_energy', label: 'Мережа, ніч', color: COLORS.night },
+  { key: 'day', base: 'grid_day_energy', label: 'Мережа, день', color: COLORS.day },
 ];
-const ENERGY_TOTAL = 'ev_charger_energy';
-const COST_TOTAL = 'ev_charger_grid_cost';
+const ENERGY_TOTAL = 'energy';
+const COST_TOTAL = 'grid_cost';
 const PERIODS = { session: 'Сеанс', day: 'День', month: 'Міс.', year: 'Рік' };
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
 // Charging sessions are found in the 5-minute statistics of the energy counter.
@@ -362,7 +364,7 @@ class EvChargerCard extends HTMLElement {
 
   _moneyHtml() {
     return `
-      <div class="title">Скільки взяла машина</div>
+      <div class="title" id="mtitle"></div>
       <div class="mbody" id="mbody">
         <div class="money">
           <div class="mtile" style="--c:${COLORS.day}">
@@ -406,6 +408,7 @@ class EvChargerCard extends HTMLElement {
   }
 
   _bindMoney() {
+    this._el('mtitle').textContent = this._config.money_title || ''; // user YAML: textContent, not innerHTML
     this._el('nav-prev').addEventListener('click', () => this._setRange(this._period, this._offset - 1));
     this._el('nav-next').addEventListener('click', () => this._setRange(this._period, Math.min(0, this._offset + 1)));
     this._el('nav-date').addEventListener('click', () => this._setRange(this._period, 0));
@@ -468,6 +471,10 @@ class EvChargerCard extends HTMLElement {
     return `${['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][start.getDay()]}, ${fmtDM(start)}.${start.getFullYear()}`;
   }
 
+  _counter(base) {
+    return `sensor.${this._config.energy_prefix}_${base}`;
+  }
+
   async _refreshStats() {
     if (!this._hass || !this._config || this._config.view === 'charge' || !this._built) return;
     const token = ++this._token;
@@ -495,7 +502,7 @@ class EvChargerCard extends HTMLElement {
 
   // Sessions = runs of 5-minute buckets where the car took energy; pauses up to SESSION_GAP_MIN join them.
   async _findSessions() {
-    const id = `sensor.${ENERGY_TOTAL}`;
+    const id = this._counter(ENERGY_TOTAL);
     const now = new Date();
     const res = await this._hass.callWS({
       type: 'recorder/statistics_during_period',
@@ -570,7 +577,7 @@ class EvChargerCard extends HTMLElement {
       this._hass
         .callWS({
           type: 'recorder/statistic_during_period',
-          statistic_id: `sensor.${base}`,
+          statistic_id: this._counter(base),
           fixed_period: { start_time: start.toISOString(), end_time: stop.toISOString() },
           types: ['change'],
         })
