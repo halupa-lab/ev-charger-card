@@ -14,7 +14,7 @@
  * halupa-lab/electros-ev-local-ha (v1.8.0+: fixed entity IDs switch.electros_charging, sensor.electros_status, ...).
  * The defaults below are those IDs, so the card YAML can be just: type: custom:ev-charger-card
  */
-const CARD_VERSION = '0.4.3';
+const CARD_VERSION = '0.4.4';
 // Same element as the POC card, which this file replaces: the POC file /local/ev-charger-card.js and its
 // dashboard resource must be removed, or whichever file loads first wins.
 const ELEMENT = 'ev-charger-card';
@@ -945,10 +945,11 @@ const GRAPH_DEFAULTS = {
 
 // Lines. axis 'p' = power (kW, left), 'v' = voltage (V, right). The Deye lines are dashed, so the two
 // power lines (L3 is only ~3 % above the charger) can be told apart where they overlap.
+// The order is the legend order, two per row: the charger in the first row, phase L3 in the second.
 const G_SERIES = [
-  { key: 'charger_power', label: 'Зарядка', color: COLORS.car, axis: 'p' },
-  { key: 'phase_power', label: 'Фаза L3', color: '#ff7a59', axis: 'p', dash: true },
+  { key: 'charger_power', label: 'Потужність зарядки', color: COLORS.car, axis: 'p' },
   { key: 'charger_voltage', label: 'Напруга зарядки', color: '#4aa8ff', axis: 'v' },
+  { key: 'phase_power', label: 'Потужність L3', color: '#ff7a59', axis: 'p', dash: true },
   { key: 'phase_voltage', label: 'Напруга L3', color: '#8f6bff', axis: 'v', dash: true },
 ];
 const G_DROP_COLOR = '#ff5252';    // strip: the charger did not answer
@@ -1155,7 +1156,16 @@ const GRAPH_STYLES = `
   .bigview svg.chart .mk circle { stroke: var(--card-background-color, #1c1c1c); stroke-width: 1.5; }
   .bigview .expand { position: absolute; top: 12px; right: 12px; margin: 0; }
   .pinfo { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 16px; font-size: 0.85rem; color: var(--secondary-text-color); margin-bottom: 6px; }
-  @container (max-width: 300px) { .pinfo { grid-template-columns: 1fr; } }
+  @container (max-width: 320px) { .pinfo { grid-template-columns: 1fr; } }
+  /* Two columns on a narrow card: the line names always take two lines («Потужність / зарядки») instead of
+     being cut; always, so the card does not jump when a value gets shorter under the cursor. */
+  .pinfo br { display: none; }
+  @container (min-width: 320.1px) and (max-width: 460px) {
+    .pinfo br { display: inline; }
+    .pinfo { column-gap: 12px; }
+    .pinfo [data-line] { align-items: center; gap: 4px; }
+    .pinfo span:has(br) { padding-left: 20px; text-indent: -20px; line-height: 1.2; }
+  }
   .pinfo div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
   .pinfo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pinfo [data-line] { cursor: pointer; border-radius: 6px; padding: 1px 4px; margin: 0 -4px; }
@@ -1802,7 +1812,7 @@ class EvChargerGraphCard extends HTMLElement {
       if (!this._config[s.key]) continue;
       const val = gValueAt(hist[s.key], t);
       const txt = val == null ? '—' : s.axis === 'p' ? fmtW(val) : `${val.toFixed(1)} V`;
-      html += item(s.key, `<i class="${s.dash ? 'dash' : ''}" style="color:${s.color}"></i>${s.label}`, txt);
+      html += item(s.key, `<i class="${s.dash ? 'dash' : ''}" style="color:${s.color}"></i>${s.label.replace(' ', ' <br>')}`, txt);
     }
     if (this._config.status) {
       const ok = gValueAt(hist.status, t);

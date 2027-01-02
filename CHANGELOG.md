@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.4
+
+- Graph card: clearer names «Потужність зарядки» and «Потужність L3» (were «Зарядка» and «Фаза L3»), and the legend is ordered by device: power and voltage of the charger in the first row, of phase L3 in the second. On a narrow card the names take two lines instead of being cut.
+
 ## v0.4.3
 
 - kWh / UAH part: a row «За Deye» under the total, the same energy and its cost counted by the inverter (`sensor.ev_deye_energy`, `sensor.ev_deye_grid_cost`, packages v0.4.13+), so a second card is not needed. Shown only for ranges where that counter has data. New options `compare_energy` (`''` hides the row) and `compare_cost` (`''` leaves only the kWh).
