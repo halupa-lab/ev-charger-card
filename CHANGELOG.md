@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.5
+
+- The height of the card no longer depends on the charger's state: «Звідки енергія зараз» stays in place when nothing charges (zeros, dimmed), and the texts that change with the state keep room for their longest version. The warning about the home battery now takes the place of the hint under the button. Some of these texts are shorter.
+- `view: charge` and `view: money` have the same height next to each other on a wide screen.
+- The row «За Deye» shows «—» for ranges without data instead of disappearing.
+
 ## v0.4.4
 
 - Graph card: clearer names «Потужність зарядки» and «Потужність L3» (were «Зарядка» and «Фаза L3»), and the legend is ordered by device: power and voltage of the charger in the first row, of phase L3 in the second. On a narrow card the names take two lines instead of being cut.

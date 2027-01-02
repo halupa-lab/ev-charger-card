@@ -66,7 +66,7 @@ sections:
 
 ## The same by the inverter
 
-The packages also count the car energy by the inverter (Deye load on phase L3), independent of the charger. The card shows its kWh and cost as the row «За Deye» under the total. Sessions, days and months from before that counter was installed have no such row. `compare_energy: ''` hides it. For a full second card by the inverter use `energy_prefix: ev_deye`, `money_title` and `power: sensor.ev_deye_power`.
+The packages also count the car energy by the inverter (Deye load on phase L3), independent of the charger. The card shows its kWh and cost as the row «За Deye» under the total. Sessions, days and months from before that counter was installed show «—» there. `compare_energy: ''` hides it. For a full second card by the inverter use `energy_prefix: ev_deye`, `money_title` and `power: sensor.ev_deye_power`.
 
 ## Graph card
 

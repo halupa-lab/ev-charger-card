@@ -14,7 +14,7 @@
  * halupa-lab/electros-ev-local-ha (v1.8.0+: fixed entity IDs switch.electros_charging, sensor.electros_status, ...).
  * The defaults below are those IDs, so the card YAML can be just: type: custom:ev-charger-card
  */
-const CARD_VERSION = '0.4.4';
+const CARD_VERSION = '0.4.5';
 // Same element as the POC card, which this file replaces: the POC file /local/ev-charger-card.js and its
 // dashboard resource must be removed, or whichever file loads first wins.
 const ELEMENT = 'ev-charger-card';
@@ -93,13 +93,37 @@ const fmtKwh = (v) => (v == null ? '—' : `${v.toFixed(2)} kWh`);
 const fmtUah = (v) => (v == null ? '—' : `${v.toFixed(2)} грн`);
 const pct = (part, sum) => (sum > 0 ? Math.round((part / sum) * 100) : 0);
 
+// Texts that change with the charger's state. Each of them sits in a "slot" that is always as high as its longest
+// text at the current card width (see _slot), so the state never changes the height of the card.
+const SLOTS = {
+  mainhint: [
+    'Зупиниться сама о 07:00. У години таймера «Зупинити» зупиняє лише на мить — щоб не заряджати, витягніть пістолет.',
+    'Машина бере енергію з батареї будинку, хоча утримання ввімкнене. Перевірте сповіщення HA: межі SOC могли не записатися.',
+  ],
+  ckw: ['≈ 4.6 kW, межа 22 A; у зарядці поки 20 A'],
+  nsub: ['увімкнено: таймер у зарядці 23:00–07:00; годинник +999 с', 'увімкнено; повернеться після разової зарядки; годинник +999 с'],
+  hsub: ['вимкнено: батарея будинку може віддавати енергію машині', 'увімкнено, батарея 100 %, автовимкнення о 07:00'],
+};
+
 const STYLES = `
-  ha-card { padding: 16px; }
+  ha-card { padding: 16px; container-type: inline-size; }
+  /* view: charge and view: money side by side: the same height on a wide card, the spare room spread between the
+     blocks. Under ~430 px (a phone) they stand one under the other, so each keeps its own height. */
+  @container (min-width: 400px) {
+    .body.charge, .body.money-only { min-height: 540px; display: flex; flex-direction: column; justify-content: space-between; }
+    .body.money-only .mbody { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-evenly; }
+  }
+  .slot { display: grid; }
+  .slot > * { grid-area: 1 / 1; min-width: 0; }
+  .slot > i { visibility: hidden; font-style: normal; pointer-events: none; }
   .title { font-size: 1.15rem; font-weight: 600; margin-bottom: 12px; color: var(--primary-text-color); }
   .sep { border-top: 1px solid var(--divider-color, #ddd); margin: 16px -16px; }
 
   /* ---- state ---- */
-  .status { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; cursor: pointer; outline: none; }
+  .status { display: flex; align-items: center; gap: 14px; min-height: 60px; margin-bottom: 14px; cursor: pointer; outline: none; }
+  /* On a phone the line under the state may wrap when the power stands next to it. */
+  @container (max-width: 399.9px) { .status { min-height: 64px; } }
+  @container (max-width: 324px) { .status { min-height: 82px; } }
   .status:focus-visible { box-shadow: 0 0 0 2px var(--primary-color); border-radius: 12px; }
   .sicon { flex: none; width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center; border: 2px solid var(--c); color: var(--c); }
   .sicon ha-icon { --mdc-icon-size: 30px; }
@@ -111,7 +135,9 @@ const STYLES = `
 
   /* ---- where the power comes from ---- */
   .src { margin-bottom: 14px; }
-  .src[hidden] { display: none; }
+  /* Not charging: the block stays (zeros, dimmed), so the card keeps its height. */
+  .src { transition: opacity 0.2s; }
+  .src.idle { opacity: 0.45; }
   .ehead { display: flex; justify-content: space-between; color: var(--secondary-text-color); margin-bottom: 6px; font-size: 0.9rem; }
   .ehead.cmp { font-size: 0.85rem; }
   .ehead.cmp[hidden] { display: none; }
@@ -123,16 +149,15 @@ const STYLES = `
   .legend b { color: var(--primary-text-color); font-variant-numeric: tabular-nums; text-align: right; }
   .legend em { font-style: normal; text-align: right; min-width: 3em; font-variant-numeric: tabular-nums; }
   .legend .hot, .legend .hot b { color: ${COLORS.warn}; }
-  .warn { margin-top: 10px; padding: 8px 10px; border-radius: 10px; font-size: 0.85rem; color: var(--primary-text-color); background: rgba(255, 82, 82, 0.15); border: 1px solid rgba(255, 82, 82, 0.5); }
-  .warn:empty { display: none; }
+  .hint .hot { color: ${COLORS.warn}; }
 
   /* ---- controls ---- */
-  .main { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border-radius: 12px; border: none; font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; color: var(--text-primary-color, #fff); background: var(--primary-color); }
-  .main.stop { background: none; color: var(--primary-text-color); border: 2px solid var(--divider-color, #ddd); }
+  .main { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border-radius: 12px; border: 2px solid transparent; font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; color: var(--text-primary-color, #fff); background: var(--primary-color); }
+  .main.stop { background: none; color: var(--primary-text-color); border-color: var(--divider-color, #ddd); }
   .main:disabled { opacity: 0.45; cursor: default; }
   .main:focus-visible, .stepper button:focus-visible, .tog:focus-visible, .seg button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .main ha-icon { --mdc-icon-size: 22px; }
-  .hint { font-size: 0.85rem; color: var(--secondary-text-color); margin: 6px 2px 12px; min-height: 1.2em; }
+  .hint { font-size: 0.85rem; color: var(--secondary-text-color); margin: 6px 2px 12px; }
   .crow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--divider-color, #ddd); }
   .clabel { color: var(--primary-text-color); min-width: 0; }
   .clabel small { display: block; font-size: 0.8rem; color: var(--secondary-text-color); margin-top: 2px; }
@@ -314,14 +339,19 @@ class EvChargerCard extends HTMLElement {
     const money = c.view !== 'charge';
     this.shadowRoot.innerHTML = `
       <style>${STYLES}</style>
-      <ha-card>
+      <ha-card><div class="body ${charge && money ? '' : charge ? 'charge' : 'money-only'}">
         ${charge ? this._chargeHtml() : ''}
         ${charge && money ? '<div class="sep"></div>' : ''}
         ${money ? this._moneyHtml() : ''}
-      </ha-card>`;
+      </div></ha-card>`;
     if (charge) this._bindCharge();
     if (money) this._bindMoney();
     this._built = true;
+  }
+
+  // A text with room for the longest text it can show: invisible copies of those share its grid cell.
+  _slot(id) {
+    return `<span class="slot"><span id="${id}"></span>${SLOTS[id].map((t) => `<i aria-hidden="true">${t}</i>`).join('')}</span>`;
   }
 
   _chargeHtml() {
@@ -338,18 +368,17 @@ class EvChargerCard extends HTMLElement {
         <div class="stext"><div class="shead" id="sthead"></div><div class="ssub" id="stsub"></div></div>
         <div class="spower" id="stpower"></div>
       </div>
-      <div class="src" id="src" hidden>
+      <div class="src idle" id="src">
         <div class="ehead"><span>Звідки енергія зараз</span></div>
         <div class="bar">${legend.map(([k, , col]) => `<span id="sb-${k}" style="background:${col};flex-grow:0;display:none"></span>`).join('')}</div>
         <div class="legend">${legend
           .map(([k, label, col]) => `<span id="sl-${k}"><i style="background:${col}"></i>${label}</span><b id="sv-${k}"></b><em id="sp-${k}"></em>`)
           .join('')}</div>
-        <div class="warn" id="srcwarn"></div>
       </div>
       <button class="main" id="mainbtn"><ha-icon id="mainicon" icon="mdi:play"></ha-icon><span id="maintext"></span></button>
-      <div class="hint" id="mainhint"></div>
+      <div class="hint">${this._slot('mainhint')}</div>
       <div class="crow">
-        <div class="clabel">Струм зарядки<small id="ckw"></small></div>
+        <div class="clabel">Струм зарядки<small>${this._slot('ckw')}</small></div>
         <div class="stepper">
           <button id="cminus" aria-label="Зменшити струм">−</button>
           <b id="cval">—</b>
@@ -357,11 +386,11 @@ class EvChargerCard extends HTMLElement {
         </div>
       </div>
       <div class="crow" id="nrow" hidden>
-        <div class="clabel">Заряджати за таймером<small id="nsub"></small></div>
+        <div class="clabel">Заряджати за таймером<small>${this._slot('nsub')}</small></div>
         <button class="tog night" id="ntog" role="switch" aria-checked="false" aria-label="Заряджати за таймером"></button>
       </div>
       <div class="crow">
-        <div class="clabel">Тримати батарею будинку<small id="hsub"></small></div>
+        <div class="clabel">Тримати батарею будинку<small>${this._slot('hsub')}</small></div>
         <button class="tog" id="htog" role="switch" aria-checked="false" aria-label="Тримати батарею будинку"></button>
       </div>`;
   }
@@ -382,12 +411,12 @@ class EvChargerCard extends HTMLElement {
             <div class="msub" id="msolarsub"></div>
           </div>
         </div>
-        <div class="ehead"><span>Усього в машину</span><b id="mtotal">—</b></div>
-        <div class="ehead cmp" id="mcmp" hidden><span>За Deye</span><b id="mcmpval"></b></div>
+        <div><div class="ehead"><span>Усього в машину</span><b id="mtotal">—</b></div>
+        <div class="ehead cmp" id="mcmp"${this._config.compare_energy && this._config.compare_energy !== this._counter(ENERGY_TOTAL) ? '' : ' hidden'}><span>За Deye</span><b id="mcmpval"></b></div>
         <div class="bar">${ENERGY.map((e) => `<span id="mb-${e.key}" style="background:${e.color};flex-grow:0;display:none"></span>`).join('')}</div>
         <div class="legend">${ENERGY.map(
           (e) => `<span id="ml-${e.key}"><i style="background:${e.color}"></i>${e.label}</span><b id="mv-${e.key}"></b><em id="mp-${e.key}"></em>`,
-        ).join('')}</div>
+        ).join('')}</div></div>
         <div class="note" id="mnote"></div>
       </div>
       <div class="navbar">
@@ -729,12 +758,13 @@ class EvChargerCard extends HTMLElement {
 
     // Where the power comes from now
     const src = this._el('src');
-    if (src.hidden === charging) src.hidden = !charging;
-    if (charging) {
+    if (src.classList.contains('idle') === charging) src.classList.toggle('idle', !charging);
+    let warning = '';
+    {
       const parts = {
-        solar: Math.max(0, this._watts(c.solar_power) || 0),
-        battery: Math.max(0, this._watts(c.battery_power) || 0),
-        grid: Math.max(0, this._watts(c.grid_power) || 0),
+        solar: charging ? Math.max(0, this._watts(c.solar_power) || 0) : 0,
+        battery: charging ? Math.max(0, this._watts(c.battery_power) || 0) : 0,
+        grid: charging ? Math.max(0, this._watts(c.grid_power) || 0) : 0,
       };
       const sum = parts.solar + parts.battery + parts.grid;
       for (const k of Object.keys(parts)) {
@@ -748,14 +778,11 @@ class EvChargerCard extends HTMLElement {
         lbl.classList.toggle('hot', hot);
         this._el('sv-battery').classList.toggle('hot', hot);
       }
-      this._setText(
-        'srcwarn',
-        !hot
-          ? ''
-          : holdOn
-            ? 'Машина бере енергію з батареї будинку, хоча утримання ввімкнене. Перевірте сповіщення HA: межі SOC могли не записатися.'
-            : 'Машина бере енергію з батареї будинку. Увімкніть «Тримати батарею будинку».',
-      );
+      if (hot) {
+        warning = holdOn
+          ? 'Машина бере енергію з батареї будинку, хоча утримання ввімкнене. Перевірте сповіщення HA: межі SOC могли не записатися.'
+          : 'Машина бере енергію з батареї будинку. Увімкніть «Тримати батарею будинку».';
+      }
     }
 
     // Main button. "Start" is always the charger's start: while the timer waits it is a one-off charge.
@@ -772,9 +799,11 @@ class EvChargerCard extends HTMLElement {
           : noCar ? 'Підключіть машину'
             : 'Почати зарядку',
     );
-    let hint = '';
-    if (online && swOn && oneOff) {
-      hint = `Разова зарядка. Коли закінчиться (зупините, витягнете пістолет, машина зарядиться), HA за хвилину поверне таймер.${holdOn ? ' Межі батареї в інверторі теж повернуться самі.' : ''}`;
+    let hint = warning; // the warning takes the place of the usual hint
+    if (warning) {
+      // shown as it is
+    } else if (online && swOn && oneOff) {
+      hint = `Разова зарядка. Коли закінчиться, HA за хвилину поверне таймер${holdOn ? ' і межі батареї в інверторі' : ''}.`;
     } else if (online && swOn && nightOn && tOn) {
       hint = `Зупиниться сама о ${tEnd}. У години таймера «Зупинити» зупиняє лише на мить — щоб не заряджати, витягніть пістолет.`;
     } else if (online && swOn && holdOn) {
@@ -788,6 +817,8 @@ class EvChargerCard extends HTMLElement {
     }
     if (!this._el('mainhint').textContent.startsWith('Помилка') && !this._el('mainhint').textContent.startsWith('Струм')) {
       this._setText('mainhint', hint);
+      const el = this._el('mainhint');
+      if (el.classList.contains('hot') !== !!warning) el.classList.toggle('hot', !!warning);
     }
 
     // Charge current
@@ -804,9 +835,8 @@ class EvChargerCard extends HTMLElement {
     const real = this._num(c.set_current);
     let ckw = shown == null ? 'зарядка не відповідає' : `≈ ${((shown * (volts || 230)) / 1000).toFixed(1)} kW, межа ${max} A`;
     if (shown != null && real != null && Math.round(real) !== Math.round(shown)) {
-      ckw += swOn
-        ? `; у зарядці ${Math.round(real)} A, оновлюється`
-        : `; у самій зарядці ${Math.round(real)} A — ${Math.round(shown)} A застосується, щойно почнеться зарядка`;
+      // At rest the new value is sent with the next start; while charging, within seconds.
+      ckw += `; у зарядці поки ${Math.round(real)} A`;
     }
     this._setText('ckw', ckw);
     const minus = this._el('cminus');
@@ -826,17 +856,17 @@ class EvChargerCard extends HTMLElement {
         nsub = !tKnown
           ? `увімкнено: заряджає ${NIGHT_START}:00–0${NIGHT_END}:00`
           : tOn
-            ? `увімкнено: таймер у зарядці ${tSt.state}, в інший час сама не почне`
+            ? `увімкнено: таймер у зарядці ${tSt.state}`
             : charging
-              ? 'увімкнено; зараз разова зарядка, таймер повернеться після неї'
-              : 'увімкнено, але таймера в зарядці зараз немає — HA поставить за хвилину';
+              ? 'увімкнено; повернеться після разової зарядки'
+              : 'увімкнено; HA поставить таймер за хвилину';
       } else {
         nsub = tKnown && tOn
-          ? `вимкнено, але в зарядці ще таймер ${tSt.state} — HA зараз зніме`
+          ? `вимкнено; HA зараз зніме таймер ${tSt.state}`
           : 'вимкнено: заряджає одразу, як підключите машину';
       }
       const off = this._num(c.clock_offset);
-      if (off != null && Math.abs(off) > c.clock_warn) nsub += `; годинник зарядки ${off > 0 ? '+' : '−'}${Math.round(Math.abs(off))} с`;
+      if (off != null && Math.abs(off) > c.clock_warn) nsub += `; годинник ${off > 0 ? '+' : '−'}${Math.round(Math.abs(off))} с`;
       this._setText('nsub', nsub);
     }
 
@@ -891,11 +921,9 @@ class EvChargerCard extends HTMLElement {
     // Range estimate: energy from the wall x charging efficiency / consumption per 100 km.
     const km = into != null && c.consumption > 0 ? Math.round((into * c.charge_efficiency * 100) / c.consumption) : null;
     this._setText('mtotal', into == null ? '—' : km != null ? `${fmtKwh(into)} ≈ ${km} км` : fmtKwh(into));
-    // No row for ranges the inverter counter does not know (it started later than the charger's one).
+    // "—" for ranges the inverter counter does not know (it started later); the row stays, so the height does too.
     const cmp = vals.compare > 0 ? vals.compare : null;
-    const cmpRow = this._el('mcmp');
-    if (cmpRow.hidden !== (cmp == null)) cmpRow.hidden = cmp == null;
-    if (cmp != null) this._setText('mcmpval', vals.compareCost != null ? `${fmtKwh(cmp)} · ${fmtUah(Math.max(0, vals.compareCost))}` : fmtKwh(cmp));
+    this._setText('mcmpval', cmp == null ? '—' : vals.compareCost != null ? `${fmtKwh(cmp)} · ${fmtUah(Math.max(0, vals.compareCost))}` : fmtKwh(cmp));
     for (const e of ENERGY) {
       this._setSegment(`mb-${e.key}`, v[e.key], sum);
       this._setText(`mv-${e.key}`, known ? fmtKwh(v[e.key]) : '—');
