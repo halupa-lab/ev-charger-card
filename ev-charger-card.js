@@ -14,7 +14,7 @@
  * halupa-lab/electros-ev-local-ha (v1.8.0+: fixed entity IDs switch.electros_charging, sensor.electros_status, ...).
  * The defaults below are those IDs, so the card YAML can be just: type: custom:ev-charger-card
  */
-const CARD_VERSION = '0.4.2';
+const CARD_VERSION = '0.4.3';
 // Same element as the POC card, which this file replaces: the POC file /local/ev-charger-card.js and its
 // dashboard resource must be removed, or whichever file loads first wins.
 const ELEMENT = 'ev-charger-card';
@@ -33,6 +33,8 @@ const DEFAULTS = {
   title: 'Зарядка авто',
   money_title: 'Скільки взяла машина',
   energy_prefix: 'ev_charger', // kWh / UAH counters: sensor.<prefix>_energy, ... ('ev_deye' = counted by the inverter)
+  compare_energy: 'sensor.ev_deye_energy', // the same kWh counted by the inverter, one row under the total; '' = no row
+  compare_cost: 'sensor.ev_deye_grid_cost', // its UAH, in the same row; '' = kWh only
   status: 'sensor.electros_status',
   switch: 'switch.electros_charging',
   current: 'number.electros_charging_current',
@@ -111,6 +113,8 @@ const STYLES = `
   .src { margin-bottom: 14px; }
   .src[hidden] { display: none; }
   .ehead { display: flex; justify-content: space-between; color: var(--secondary-text-color); margin-bottom: 6px; font-size: 0.9rem; }
+  .ehead.cmp { font-size: 0.85rem; }
+  .ehead.cmp[hidden] { display: none; }
   .ehead b { color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
   .bar { display: flex; gap: 3px; height: 12px; border-radius: 6px; overflow: hidden; background: var(--divider-color, #eee); }
   .bar span { min-width: 4px; transition: flex-grow 0.6s ease; }
@@ -379,6 +383,7 @@ class EvChargerCard extends HTMLElement {
           </div>
         </div>
         <div class="ehead"><span>Усього в машину</span><b id="mtotal">—</b></div>
+        <div class="ehead cmp" id="mcmp" hidden><span>За Deye</span><b id="mcmpval"></b></div>
         <div class="bar">${ENERGY.map((e) => `<span id="mb-${e.key}" style="background:${e.color};flex-grow:0;display:none"></span>`).join('')}</div>
         <div class="legend">${ENERGY.map(
           (e) => `<span id="ml-${e.key}"><i style="background:${e.color}"></i>${e.label}</span><b id="mv-${e.key}"></b><em id="mp-${e.key}"></em>`,
@@ -573,18 +578,24 @@ class EvChargerCard extends HTMLElement {
   async _fetchChanges(start, end) {
     const stop = new Date(Math.min(end.getTime(), Date.now()));
     if (stop <= start) return {};
-    const one = (base) =>
+    const one = (id) =>
       this._hass
         .callWS({
           type: 'recorder/statistic_during_period',
-          statistic_id: this._counter(base),
+          statistic_id: id,
           fixed_period: { start_time: start.toISOString(), end_time: stop.toISOString() },
           types: ['change'],
         })
         .then((r) => (r && Number.isFinite(r.change) ? r.change : null));
     const keys = [...ENERGY.map((e) => [e.key, e.base]), ['total', ENERGY_TOTAL], ['cost', COST_TOTAL]];
-    const values = await Promise.all(keys.map(([, base]) => one(base)));
-    const out = {};
+    const cmp = this._config.compare_energy;
+    // The comparison is optional: its failure must not hide the main numbers.
+    const optional = (id) => (id ? one(id).catch(() => null) : null);
+    const show = cmp && cmp !== this._counter(ENERGY_TOTAL);
+    const compare = show ? optional(cmp) : null;
+    const compareCost = show ? optional(this._config.compare_cost) : null;
+    const values = await Promise.all(keys.map(([, base]) => one(this._counter(base))));
+    const out = { compare: await compare, compareCost: await compareCost };
     keys.forEach(([k], i) => (out[k] = values[i]));
     return out;
   }
@@ -880,6 +891,11 @@ class EvChargerCard extends HTMLElement {
     // Range estimate: energy from the wall x charging efficiency / consumption per 100 km.
     const km = into != null && c.consumption > 0 ? Math.round((into * c.charge_efficiency * 100) / c.consumption) : null;
     this._setText('mtotal', into == null ? '—' : km != null ? `${fmtKwh(into)} ≈ ${km} км` : fmtKwh(into));
+    // No row for ranges the inverter counter does not know (it started later than the charger's one).
+    const cmp = vals.compare > 0 ? vals.compare : null;
+    const cmpRow = this._el('mcmp');
+    if (cmpRow.hidden !== (cmp == null)) cmpRow.hidden = cmp == null;
+    if (cmp != null) this._setText('mcmpval', vals.compareCost != null ? `${fmtKwh(cmp)} · ${fmtUah(Math.max(0, vals.compareCost))}` : fmtKwh(cmp));
     for (const e of ENERGY) {
       this._setSegment(`mb-${e.key}`, v[e.key], sum);
       this._setText(`mv-${e.key}`, known ? fmtKwh(v[e.key]) : '—');

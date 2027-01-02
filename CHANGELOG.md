@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.3
+
+- kWh / UAH part: a row «За Deye» under the total, the same energy and its cost counted by the inverter (`sensor.ev_deye_energy`, `sensor.ev_deye_grid_cost`, packages v0.4.13+), so a second card is not needed. Shown only for ranges where that counter has data. New options `compare_energy` (`''` hides the row) and `compare_cost` (`''` leaves only the kWh).
+
 ## v0.4.2
 
 - New options for the kWh / UAH part: `energy_prefix` (which counters it shows, default `ev_charger`) and `money_title`. With `energy_prefix: ev_deye` a second card shows the same numbers counted by the inverter (packages v0.4.13+), to compare it with the charger. Without the options nothing changes.

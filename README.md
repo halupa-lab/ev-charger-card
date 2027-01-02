@@ -33,6 +33,8 @@ charge_efficiency: 0.9   # share of the wall energy that reaches the car battery
 | `title` | `Зарядка авто` | Card title; `''` hides it |
 | `money_title` | `Скільки взяла машина` | Title of the kWh / UAH part |
 | `energy_prefix` | `ev_charger` | Which counters the kWh / UAH part shows: `sensor.<prefix>_energy`, `_solar_energy`, `_battery_energy`, `_grid_night_energy`, `_grid_day_energy`, `_grid_cost`. `ev_deye` = counted by the inverter (packages v0.4.13+) |
+| `compare_energy` | `sensor.ev_deye_energy` | Second kWh counter, shown as the row «За Deye» under the total; `''` hides it |
+| `compare_cost` | `sensor.ev_deye_grid_cost` | Its cost, in the same row; `''` leaves only the kWh |
 | `consumption` | `20` | kWh per 100 km, for the km estimate |
 | `charge_efficiency` | `0.9` | Wall → car battery |
 | `max_current` | `22` | Current ceiling of the charger line, A |
@@ -64,15 +66,7 @@ sections:
 
 ## The same by the inverter
 
-The packages also count the car energy by the inverter (Deye load on phase L3), independent of the charger. A second card shows it, to compare the two:
-
-```yaml
-type: custom:ev-charger-card
-view: money
-money_title: Скільки взяла машина (Deye)
-energy_prefix: ev_deye
-power: sensor.ev_deye_power
-```
+The packages also count the car energy by the inverter (Deye load on phase L3), independent of the charger. The card shows its kWh and cost as the row «За Deye» under the total. Sessions, days and months from before that counter was installed have no such row. `compare_energy: ''` hides it. For a full second card by the inverter use `energy_prefix: ev_deye`, `money_title` and `power: sensor.ev_deye_power`.
 
 ## Graph card
 
